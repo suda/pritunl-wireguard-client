@@ -83,7 +83,7 @@ class PritunlClient:
         self.profile.config.update(config)
 
 
-    def request_wireguard(self):
+    def request_wireguard(self, password=''):
         '''Request wireguard config from server'''
         token = self.TOKENS.get(self.profile.name, self.profile.token_ttl())
         token_nonce = utils.rand_str(16)
@@ -96,7 +96,7 @@ class PritunlClient:
             'mac_addrs': self.profile.macs,
             'token': token,
             'nonce': token_nonce,
-            'password': '',
+            'password': password,
             'timestamp': int(time.time()),
             'wg_public_key': wg_keypair.public_key
         })
@@ -152,7 +152,7 @@ class PritunlClient:
         if res.status_code != 200:
             print('profile: Bad status {:d} code from server'.format(res.status_code))
             print(res.text)
-            return
+            return None, 'Server error'
 
         print('profile: ok')
         wgres = res.json()
@@ -165,16 +165,16 @@ class PritunlClient:
         )
         if not matched:
             logger.error('profile: Response signature invalid')
-            return
+            return None, 'Invalid signature'
 
         wg_config = box.decrypt_base64(wgres['data'], wgres['nonce'])
         wg_config = json.loads(wg_config)
         if not wg_config['allow']:
-            logger.error('profile: Failed to authenticate wg')
-            logger.error('reason: {}'.format(wg_config['reason']))
-            return
+            print('profile: Failed to authenticate wg')
+            print('reason: {}'.format(wg_config['reason']))
+            return None, wg_config.get('reason')
 
-        return wg_config['configuration'], wg_keypair
+        return (wg_config['configuration'], wg_keypair), None
 
     def ping_wireguard(self, remote, wg_keypair):
         '''Ping wireguard config with server'''
@@ -290,12 +290,12 @@ class PritunlClient:
         self.wg = None
         # Request new config
         logger.info('profile: Trying to get new config')
-        ret = self.request_wireguard()
-        if ret is None:
+        result, reason = self.request_wireguard()
+        if result is None:
             logger.error('profile: failed to get new config')
             self.stop = True
             return
-        wg_config, wg_keypair = ret
+        wg_config, wg_keypair = result
         self.wg = {
             'config': wg_config,
             'key': wg_keypair,
@@ -303,13 +303,22 @@ class PritunlClient:
         }
         self.save_wireguard()
 
-    def loop_wireguard(self):
+    def loop_wireguard(self, password=''):
         """Run wireguard loop"""
         self.profile.get_inet_address()
-        ret = self.request_wireguard()
-        if ret is None:
+        result, reason = self.request_wireguard(password)
+
+        # Handle PIN challenge
+        if result is None and reason == 'Challenge pin':
+            import getpass
+            password = getpass.getpass('Enter PIN: ')
+            result, reason = self.request_wireguard(password)
+
+        if result is None:
+            print('Failed to authenticate')
             return
-        wg_config, wg_keypair = ret
+
+        wg_config, wg_keypair = result
         self.wg = {
             'config': wg_config,
             'key': wg_keypair,
@@ -327,10 +336,15 @@ class PritunlClient:
            
     def save_wireguard(self):
         conf = WgConfig.gen_wgquick(self.wg['config'], self.wg['key'])
-        with open(self.profile.name + '.conf', 'w') as f:
+        conf_file = self.profile.name + '.conf'
+        qr_file = self.profile.name + '.png'
+        with open(conf_file, 'w') as f:
             f.write(conf)
         conf_qr = segno.make_qr(conf)
-        conf_qr.save(self.profile.name + '.png', border=2, scale=4)
+        conf_qr.save(qr_file, border=2, scale=4)
+        print(f'WireGuard config saved to: {conf_file}')
+        print(f'QR code saved to: {qr_file}')
+        print('Connection active. Press Ctrl+C to disconnect and clean up.')
 
     def __exit__(self, exc_type, exc_value, exc_traceback):  
         self.release()

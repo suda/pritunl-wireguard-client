@@ -46,7 +46,7 @@ class WgConfig:
 
         addr = pritunl_wg_data['address']
         if 'address6' in data:
-            addr += data['address6']
+            addr += ',' + data['address6']
 
         if 'dns_servers' in data and len(data['dns_servers']) > 0:
             dns = ','.join(data['dns_servers'])

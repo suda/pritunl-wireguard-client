@@ -6,18 +6,18 @@ from pritunl_wireguard_client import utils
 from pritunl_wireguard_client.profile import Profile
 from pritunl_wireguard_client.pritunl_client import PritunlClient
 
-def start_profile(profile_path):
+def start_profile(profile_path, pin=None):
     if not path.isfile(profile_path):
         print('{} is not a valid file'.format(profile_path))
         return -1
-    
+
     name = hashlib.sha1(profile_path.encode('utf-8')).hexdigest()
     prfl = Profile(name)
     prfl.read_config_ovpn(profile_path)
 
     client = PritunlClient(prfl)
     client.sync_profile()
-    client.loop_wireguard()
+    client.loop_wireguard(password=pin or '')
 
 
 def download_profile(link):
@@ -44,9 +44,14 @@ def run():
         metavar='link',
         help='download ovpn file from server'
     )
+    parser.add_argument(
+        '--pin',
+        metavar='pin',
+        help='PIN for authentication (if not provided, will prompt when needed)'
+    )
     args = parser.parse_args()
 
     if args.profile:
-        start_profile(args.profile)
+        start_profile(args.profile, args.pin)
     elif args.download:
         download_profile(args.download)
